@@ -47,7 +47,7 @@ Output shape (duck head): (1, 896, 240)
 Elapsed: <a few seconds to ~2 minutes on CPU, faster on GPU>
 ```
 
-For a demo that runs on real (example) data, see [Inference](#inference) below, using the example data under `data/raw/`.
+The Inference section below includes a checkpoint-based example for a real duck variant.
 
 ---
 
@@ -105,6 +105,8 @@ Update `configs/dataset/EpigenomicsData.yaml` and `configs/duck.yaml` (`data.dat
 
 ## 🚀 Training
 
+These entry points train DuckEnformer from scratch. DuckEnformer SFT was initialized from the Enformer trunk with max pooling and a new duck output head. Both the trunk and the 240-track head were then fine-tuned on duck data.
+
 Both scripts load their configuration from `<Proj_dir>/configs/duck.yaml` (edit that file directly rather than passing a `--config` flag). `--Proj_dir` defaults to the repository root; override it if running from elsewhere.
 
 **Single GPU:**
@@ -129,23 +131,44 @@ Both entry points log training/validation loss, evaluation metrics (Pearson corr
 
 ## 🔮 Inference
 
-The trained checkpoint weights (`best/`) used for the results reported in the manuscript are available at Zenodo: [https://doi.org/10.5281/zenodo.21231057](https://doi.org/10.5281/zenodo.21231057). `configs/duck.yaml` in this repository already matches the hyperparameters used to produce this checkpoint. To use it:
+Fig. 5 uses the following checkpoints. Each revision archive pairs its weights in `best/` with the corresponding `config.yaml` one directory above. The inference script reads this config to select the model architecture.
 
-```bash
-mkdir -p checkpoints/duck_enformer/<run_id>
-cp configs/duck.yaml checkpoints/duck_enformer/<run_id>/config.yaml
-# download and unzip the Zenodo checkpoint archive into checkpoints/duck_enformer/<run_id>/best/
+| Model | Revision archive | Checkpoint |
+|---|---|---|
+| DuckEnformer (trained from scratch) | `DuckEnformer_ckpt-37825.zip` | `ckpt-37825` |
+| DuckEnformer SFT (pretrained, then fine-tuned) | `DuckEnformer-SFT_ckpt-40050.zip` | `ckpt-40050` |
+| CNN-only (convolutional control) | `CNN-only_ckpt-15575.zip` | `ckpt-15575` |
+
+For the Fig. 5g example, extract the forward-strand window around chromosome 3, position 75,030,596 (1-based) from the duck ASM874695v1 reference. Make two FASTA files differing only at that C>T variant.
+
+```python
+from pathlib import Path
+from pyfaidx import Fasta
+
+genome = Fasta("Anas_platyrhynchos.ASM874695v1.112.dna.toplevel.fa")
+ref = str(genome["3"][74932291:75128899]).upper()
+assert len(ref) == 196608 and ref[98304] == "C"
+Path("ref.fa").write_text(">ref\n" + ref + "\n")
+Path("alt.fa").write_text(">alt\n" + ref[:98304] + "T" + ref[98305:] + "\n")
 ```
 
-Run prediction from a trained checkpoint:
+Run both alleles with the final duck weights.
+
 ```bash
-python inference.py \
-  --ckpt_dir checkpoints/duck_enformer/<run_id>/best \
-  --fasta path/to/sequence.fa \
-  --out predictions.npz
+unzip DuckEnformer-SFT_ckpt-40050.zip
+python inference.py --ckpt_dir DuckEnformer-SFT/best --fasta ref.fa --out ref.npz
+python inference.py --ckpt_dir DuckEnformer-SFT/best --fasta alt.fa --out alt.npz
 ```
 
-For region- or variant-level inference used in the paper's downstream analysis, see `scripts/inference_model/` (e.g. `region-inference.py`, `deltaAllele-Inference.py`).
+Subtract the two predictions in the variant bin to obtain the thymus H3K27ac effects for PK29 and PK32.
+
+```python
+import numpy as np
+delta = np.load("alt.npz")["preds"] - np.load("ref.npz")["preds"]
+print(delta[0, 448, [138, 142]])  # SFT: approximately [-0.7152, -0.9029]
+```
+
+For additional region and variant analyses, see [the inference scripts](scripts/inference_model/).
 
 ---
 
@@ -166,11 +189,11 @@ For region- or variant-level inference used in the paper's downstream analysis, 
 
 ## 📦 Data availability
 
-Processed ATAC-seq and CUT&Tag BigWig signal tracks for duck (single archive, `DuckEnformer_bigwig_tracks.tar.gz`), along with the trained model checkpoint used for the results reported in the manuscript, are deposited at Zenodo: [https://doi.org/10.5281/zenodo.21231057](https://doi.org/10.5281/zenodo.21231057). The large result artifacts under `results/` (variant-effect tables, inference outputs) are not distributed in this code repository, but the code to regenerate them from the deposited signal tracks is included here.
+The original deposit contains the duck ATAC-seq and CUT&Tag BigWig tracks and the historical checkpoint `ckpt-4450`. To run that checkpoint, copy `configs/duck.yaml` to `config.yaml` alongside its extracted `best/` directory. The archive names above identify the Fig. 5 weights in the version history once deposited. Cite the DOI of the version you use. [Original deposit](https://doi.org/10.5281/zenodo.21231057) · [All versions](https://doi.org/10.5281/zenodo.21231056)
 
 ## 💻 Code availability
 
-All code required to reproduce the training, inference, and downstream analyses reported in the manuscript is available in this repository under the MIT License. Data preparation additionally depends on Calico basenji toolkit (Apache-2.0, see [Data preparation](#data-preparation)).
+This repository provides DuckEnformer training, inference for the three revision checkpoints, and scripts for data preparation and evaluation. See the [project license](LICENSE) and the [Basenji data preparation toolkit](https://github.com/calico/basenji).
 
 ---
 

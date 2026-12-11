@@ -16,6 +16,7 @@ import tensorflow as tf
 
 from src.utils.logger_util import get_logger
 from src.models.enformer import Enformer
+from src.models.finetuned import DuckEnformerSFT
 
 
 # -----------------------------
@@ -76,7 +77,7 @@ def find_ckpt_config(ckpt_dir: Path) -> Path:
     )
 
 
-def build_model_from_cfg(cfg: Dict) -> Enformer:
+def build_model_from_cfg(cfg: Dict) -> tf.Module:
     """
     Strictly build model from cfg to match checkpoint shapes.
     Expected keys:
@@ -91,7 +92,11 @@ def build_model_from_cfg(cfg: Dict) -> Enformer:
     if missing:
         raise KeyError(f"Config missing model keys: {missing}")
 
-    return Enformer(
+    model_type = m.get("name", "enformer")
+    if model_type == "cnn_only_baseline" and int(m["num_transformer_layers"]) != 0:
+        raise ValueError("CNN-only requires num_transformer_layers: 0.")
+    constructor = DuckEnformerSFT if model_type == "pretrained_enformer_full_finetune" else Enformer
+    return constructor(
         channels=int(m["channels"]),
         num_heads=int(m["num_heads"]),
         num_transformer_layers=int(m["num_transformer_layers"]),
@@ -99,7 +104,7 @@ def build_model_from_cfg(cfg: Dict) -> Enformer:
     )
 
 
-def restore_model(model: tf.Module, ckpt_dir: Path, logger=None):
+def restore_model(model: tf.Module, ckpt_dir: Path, logger=None, seq_length: int = 196_608):
     ckpt = tf.train.Checkpoint(model=model)
     latest = tf.train.latest_checkpoint(str(ckpt_dir))
     if latest is None:
@@ -108,8 +113,25 @@ def restore_model(model: tf.Module, ckpt_dir: Path, logger=None):
     if logger:
         logger.info(f"Restoring from: {latest}")
 
-    # expect_partial() is fine if you didn't track optimizer/global_step here.
-    ckpt.restore(latest).expect_partial()
+    # Sonnet creates its variables at first call. Materialize them before checking
+    # the restore, so an incompatible trunk or head cannot silently stay random.
+    model(tf.zeros((1, seq_length, 4), dtype=tf.float32), is_training=False)
+    status = ckpt.restore(latest)
+    status.assert_existing_objects_matched()
+    status.expect_partial()  # Training checkpoints also contain optimizer state.
+
+    # A CNN is a subset of the non-SFT transformer model: matching every live
+    # variable alone would accept a transformer checkpoint for a CNN config.
+    saved_weights = [
+        name for name, _ in tf.train.list_variables(latest)
+        if name.startswith("model/") and name.endswith("/.ATTRIBUTES/VARIABLE_VALUE")
+        and "/.OPTIMIZER_SLOT/" not in name
+    ]
+    if len(saved_weights) != len(model.variables):
+        raise ValueError(
+            f"Model config expects {len(model.variables)} variables, "
+            f"but checkpoint {latest} contains {len(saved_weights)} model variables."
+        )
 
     if logger:
         logger.info("Model loaded successfully ✅")
@@ -180,7 +202,7 @@ def make_dummy_input(batch_size: int, seq_length: int) -> tf.Tensor:
 
 
 @tf.function
-def predict(model: Enformer, inputs: tf.Tensor, head: str = "duck") -> tf.Tensor:
+def predict(model: tf.Module, inputs: tf.Tensor, head: str = "duck") -> tf.Tensor:
     """
     Run model forward.
     Returns tensor [B, 896, num_targets] for duck head.
@@ -279,7 +301,7 @@ def main():
     model = build_model_from_cfg(cfg)
 
     logger.info("Loading model from checkpoint...")
-    restore_model(model, args.ckpt_dir, logger=logger)
+    restore_model(model, args.ckpt_dir, logger=logger, seq_length=seq_length)
 
     # Prepare inputs
     if args.dummy or (args.dna_seq is None and args.fasta is None):
