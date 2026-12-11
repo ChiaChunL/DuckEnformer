@@ -137,9 +137,9 @@ Fig. 5 uses the following checkpoints. Each revision archive pairs its weights i
 
 | Model | Revision archive | Checkpoint |
 |---|---|---|
-| DuckEnformer (trained from scratch) | `DuckEnformer_ckpt-37825.zip` | `ckpt-37825` |
-| DuckEnformer SFT (pretrained, then fine-tuned) | `DuckEnformer-SFT_ckpt-40050.zip` | `ckpt-40050` |
-| CNN-only (convolutional control) | `CNN-only_ckpt-15575.zip` | `ckpt-15575` |
+| DuckEnformer (trained from scratch) | [DuckEnformer_ckpt-37825.zip](https://doi.org/10.5281/zenodo.25079027) | `ckpt-37825` |
+| DuckEnformer SFT (pretrained, then fine-tuned) | [DuckEnformer-SFT_ckpt-40050.zip](https://doi.org/10.5281/zenodo.25079027) | `ckpt-40050` |
+| CNN-only (convolutional control) | [CNN-only_ckpt-15575.zip](https://doi.org/10.5281/zenodo.25079027) | `ckpt-15575` |
 
 For the Fig. 5g example, extract the forward-strand window around chromosome 3, position 75,030,596 (1-based) from the duck ASM874695v1 reference. Make two FASTA files differing only at that C>T variant.
 
