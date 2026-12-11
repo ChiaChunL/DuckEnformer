@@ -44,7 +44,6 @@ package-dir = { "" = "src" }
 
 [tool.setuptools.packages.find]
 where = ["src"]
-include = ["src", "src.*"]
 
 #[tool.black]
 #line-length = 88

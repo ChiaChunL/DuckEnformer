@@ -13,7 +13,7 @@ import tensorflow as tf
 import numpy as np
 import pandas as pd
 from datasets.dataset import get_dataset
-from models.enformer import Enformer
+from models.checkpoint import build_model_from_cfg, restore_model
 from engine.evaluator import evaluate_model
 from utils.logger_util import get_logger
 from utils.load_data import load_yaml, load_json
@@ -75,22 +75,8 @@ def main(args: argparse.Namespace):
     # --------------------------------------------------
     # Build model
     # --------------------------------------------------
-    model = Enformer(
-        channels=cfg["model"]["channels"],
-        num_heads=cfg["model"]["num_heads"],
-        num_transformer_layers=cfg["model"]["num_transformer_layers"],
-        pooling_type=cfg["model"]["pooling_type"],
-    )
-    logger.info("Model instantiated")
-
-    # --------------------------------------------------
-    # Restore checkpoint
-    # --------------------------------------------------
-    ckpt_path = cfg_path.parent / "best"
-    ckpt = tf.train.Checkpoint(model=model)
-    best_ckpt = tf.train.latest_checkpoint(ckpt_path)
-    ckpt.restore(best_ckpt).expect_partial()
-    logger.info(f"Checkpoint restored from: {ckpt_path}")
+    model = build_model_from_cfg(cfg)
+    restore_model(model, cfg_path.parent / "best", logger=logger)
 
     # --------------------------------------------------
     # Run evaluation

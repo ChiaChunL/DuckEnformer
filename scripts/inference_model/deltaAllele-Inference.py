@@ -13,7 +13,8 @@ import pandas as pd
 from pyfaidx import Fasta
 from tqdm import tqdm
 
-from models.enformer import Enformer, one_hot_encode
+from models.checkpoint import build_model_from_cfg, restore_model
+from models.enformer import one_hot_encode
 from engine.inference import infer, flush_batch
 from utils.logger_util import get_logger
 from utils.load_data import load_yaml
@@ -40,7 +41,8 @@ def main(args):
 
     # Load BED file
     bed_path = args.Proj_dir / "data" / "processed" / "duckASI_l197k" / "Duck_ASI_variants_197k-ATAC-H3K27AC.bed"
-    bed = pd.read_csv(bed_path, sep="\t", header=None, names=["Chr", "start", "end", "variant_key"])
+    bed = pd.read_csv(bed_path, sep="\t", header=None, names=["Chr", "start", "end", "variant_key"],
+                      dtype={"Chr": str})
 
     # Load genome fasta
     genome = Fasta(args.genome_fa, as_raw=True, sequence_always_upper=True)
@@ -53,40 +55,13 @@ def main(args):
     cfg = load_yaml(cfg_path)
     logger.info(f"Loaded config: {cfg_path}")
 
-    # Build model
-    # model = Enformer(
-    #     channels=cfg["model"]["channels"],
-    #     num_heads=cfg["model"]["num_heads"],
-    #     num_transformer_layers=cfg["model"]["num_transformer_layers"],
-    #     pooling_type=cfg["model"]["pooling_type"],
-    # )
-
-    # # Restore checkpoint
     ckpt_path = cfg_path.parent / "best"
-
-    # ckpt = tf.train.Checkpoint(model=model)
-    # best_ckpt = tf.train.latest_checkpoint(ckpt_path)
-    # if best_ckpt is None:
-    #     raise FileNotFoundError(f"No checkpoint found in {ckpt_path}")
-    # ckpt.restore(best_ckpt).expect_partial()
-    # logger.info(f"Checkpoint restored from: {ckpt_path}")
     strategy = tf.distribute.MirroredStrategy()
     logger.info(f"Using {strategy.num_replicas_in_sync} GPUs")
 
     with strategy.scope():
-        model = Enformer(
-            channels=cfg["model"]["channels"],
-            num_heads=cfg["model"]["num_heads"],
-            num_transformer_layers=cfg["model"]["num_transformer_layers"],
-            pooling_type=cfg["model"]["pooling_type"],
-        )
-
-        ckpt = tf.train.Checkpoint(model=model)
-        best_ckpt = tf.train.latest_checkpoint(ckpt_path)
-        if best_ckpt is None:
-            raise FileNotFoundError(f"No checkpoint found in {ckpt_path}")
-        ckpt.restore(best_ckpt).expect_partial()
-    logger.info("Model instantiated")
+        model = build_model_from_cfg(cfg)
+        restore_model(model, ckpt_path, logger=logger, seq_length=L)
 
     # Run Inference
     logger.info("Running model inference ...")

@@ -20,15 +20,17 @@ Typical install time on a normal desktop/workstation with a stable internet conn
 ```bash
 git clone https://github.com/ChiaChunL/DuckEnformer.git
 cd DuckEnformer
-uv sync
-uv sync --extra ml   # adds tensorflow / tensorflow-hub
+uv sync --frozen --python 3.8 --extra ml
+source .venv/bin/activate
 ```
 
 **Using pip:**
 ```bash
 git clone https://github.com/ChiaChunL/DuckEnformer.git
 cd DuckEnformer
-pip install -e ".[ml]"
+python3.8 -m venv .venv
+source .venv/bin/activate
+python -m pip install -e ".[ml]"
 ```
 
 ---
@@ -168,7 +170,9 @@ delta = np.load("alt.npz")["preds"] - np.load("ref.npz")["preds"]
 print(delta[0, 448, [138, 142]])  # SFT: approximately [-0.7152, -0.9029]
 ```
 
-For additional region and variant analyses, see [the inference scripts](scripts/inference_model/).
+The [region and variant scripts](scripts/inference_model/) and the evaluation script use the same checkpoint loader. For these commands, extract the model directory under `checkpoints/duck_enformer/` and pass its name with `--ckpt` (for example, `--ckpt DuckEnformer-SFT`).
+
+The optional BigWig utilities `bw_track_extract.py` and `eval_region_corrs.py` also require `pyBigWig`.
 
 ---
 

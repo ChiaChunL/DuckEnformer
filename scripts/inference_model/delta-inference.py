@@ -13,7 +13,8 @@ import tensorflow as tf
 from pyfaidx import Fasta
 from tqdm import tqdm
 
-from models.enformer import Enformer, one_hot_encode
+from models.checkpoint import build_model_from_cfg, restore_model
+from models.enformer import one_hot_encode
 from engine.inference import infer
 
 from utils.logger_util import get_logger
@@ -92,21 +93,8 @@ def main(args):
     logger.info(f"Loaded config: {cfg_path}")
 
     # Build model
-    model = Enformer(
-        channels=cfg["model"]["channels"],
-        num_heads=cfg["model"]["num_heads"],
-        num_transformer_layers=cfg["model"]["num_transformer_layers"],
-        pooling_type=cfg["model"]["pooling_type"],
-    )
-
-    # Restore checkpoint
-
-    ckpt = tf.train.Checkpoint(model=model)
-    best_ckpt = tf.train.latest_checkpoint(ckpt_path)
-    if best_ckpt is None:
-        raise FileNotFoundError(f"No checkpoint found in {ckpt_path}")
-    ckpt.restore(best_ckpt).expect_partial()
-    logger.info(f"Checkpoint restored from: {ckpt_path}")
+    model = build_model_from_cfg(cfg)
+    restore_model(model, ckpt_path, logger=logger, seq_length=L)
 
     # warm-up
     _ = infer(model, tf.zeros((1, L, 4), dtype=tf.float32))
