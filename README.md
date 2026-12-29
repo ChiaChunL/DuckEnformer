@@ -4,9 +4,11 @@
 [![Python](https://img.shields.io/badge/python-3.8-blue.svg)](https://www.python.org/)
 [![TensorFlow](https://img.shields.io/badge/TensorFlow-2.4.1-FF6F00.svg?logo=tensorflow&logoColor=white)](https://www.tensorflow.org/)
 [![Platform](https://img.shields.io/badge/platform-Linux-lightgrey.svg)](#installation)
-[![Data DOI](https://img.shields.io/badge/data-Zenodo-1682D4.svg?logo=zenodo&logoColor=white)](https://doi.org/10.5281/zenodo.21231057)
+[![Data and model weights on Zenodo](https://img.shields.io/badge/data-Zenodo-1682D4.svg?logo=zenodo&logoColor=white)](https://zenodo.org/records/25079027)
 
 **DuckEnformer** is a deep learning framework for modeling genome-wide regulatory activity in *duck* (*Anas platyrhynchos*), built on an Enformer-style CNN + Transformer architecture. It performs sequence-to-signal prediction for epigenomic assays such as **ATAC-seq** and **CUT&Tag**, and supports downstream variant-effect (allele-specific imbalance) analysis.
+
+[**Download the BigWig tracks and three model checkpoints from Zenodo**](https://zenodo.org/records/25079027) · [Genomic partitions](data/splits/) · [Training configurations](configs/)
 
 ---
 
@@ -64,11 +66,15 @@ DuckEnformer/
 │   └── utils/           # Logging, YAML loading, misc helpers
 ├── scripts/
 │   ├── prepare_data/    # BAM -> BigWig, target/track table construction, TFRecord dataset build
-│   ├── model_construct/ # Cluster (SLURM) training launchers
+│   ├── model_construct/ # SFT and CNN-only training, plus SLURM launchers
 │   ├── inference_model/ # Region / variant (allele-specific) inference
 │   └── evaluate_model/  # Held-out Pearson correlation evaluation
+├── data/splits/         # Fixed contig and window assignments, plus track order
 ├── configs/
-│   ├── duck.yaml               # Model & training configuration
+│   ├── duck.yaml         # General training defaults
+│   ├── duck_scratch.yaml # DuckEnformer study run
+│   ├── duck_sft.yaml     # Supervised fine-tuning
+│   ├── cnn_only.yaml     # CNN-only ablation
 │   └── dataset/EpigenomicsData.yaml  # Raw data source paths (edit for your setup)
 ├── train.py              # Single-GPU training entry point
 ├── train-multiGPUs.py    # Multi-GPU training entry point (tf.distribute.MirroredStrategy)
@@ -81,7 +87,11 @@ DuckEnformer/
 
 ## 📊 Data preparation
 
-DuckEnformer trains on genome-wide signal tracks in BigWig (`.bw`) format, converted to TFRecords.
+The [study partitions](data/splits/) contain 8,900 training, 904 validation and 896 test windows from the ASM874695v1 duck assembly. All three models use these windows and the same [240-track order](data/splits/targets.txt). See [contigs.bed](data/splits/contigs.bed), [sequences.bed](data/splits/sequences.bed) and the [window-to-contig table](data/splits/windows_to_contigs.tsv).
+
+For the study split, use the supplied coordinates when preparing TFRecords from the reference FASTA and [BigWig tracks](https://zenodo.org/records/25079027). The training scripts expect `statistics.json` and a `tfrecords/` directory containing ZLIB-compressed `train-*.tfr`, `valid-*.tfr` and `test-*.tfr` shards under `data/processed/duck_l197k_stride50-251225/`. The repository includes the split metadata only.
+
+For a **new dataset**, the following workflow creates a new split. The split script samples genomic intervals and may produce different coordinates from the study.
 
 1. **BAM → BigWig**: `scripts/prepare_data/DuckEpigenomics.bam2bw.py` (or the SLURM wrapper `scripts/prepare_data/runBam2Bw.slurm`).
 2. **Track table construction**: `scripts/prepare_data/DuckEpigenomics.createTargets.py` builds the `targets_duck.txt` table consumed by training/inference.
@@ -101,45 +111,59 @@ BASENJI_DIR="$BASENJI_DIR" \
 scripts/prepare_data/split_dataset.sh
 ```
 
-Update `configs/dataset/EpigenomicsData.yaml` and `configs/duck.yaml` (`data.dataset_root`) to point at your local raw data / TFRecord output before training.
+Set the raw data paths in `configs/dataset/EpigenomicsData.yaml`. In the chosen training YAML, set `data.dataset_root` and `data.dataset_name` to match the TFRecord directory.
 
 ---
 
 ## 🚀 Training
 
-These entry points train DuckEnformer from scratch. DuckEnformer SFT was initialized from the Enformer trunk with max pooling and a new duck output head. Both the trunk and the 240-track head were then fine-tuned on duck data.
+Run the commands from the repository root. Use the study configuration that matches the model you want to train.
 
-Both scripts load their configuration from `<Proj_dir>/configs/duck.yaml` (edit that file directly rather than passing a `--config` flag). `--Proj_dir` defaults to the repository root; override it if running from elsewhere.
+| Model | Training entry point | Study configuration |
+| --- | --- | --- |
+| DuckEnformer (from scratch) | [train.py](train.py) | [duck_scratch.yaml](configs/duck_scratch.yaml) |
+| DuckEnformer-SFT | [train_pretrained_finetune.py](scripts/model_construct/train_pretrained_finetune.py) | [duck_sft.yaml](configs/duck_sft.yaml) |
+| CNN-only | [train_cnn_baseline.py](scripts/model_construct/train_cnn_baseline.py) | [cnn_only.yaml](configs/cnn_only.yaml) |
 
-**Single GPU:**
+**DuckEnformer and CNN-only.** Choose one of the two commands. The CNN-only ablation sets the number of Transformer layers to zero.
+
 ```bash
-python train.py
+python train.py --config configs/duck_scratch.yaml
+python scripts/model_construct/train_cnn_baseline.py
 ```
 
-**Multi-GPU** (`tf.distribute.MirroredStrategy`):
+**DuckEnformer-SFT.** Download the [original Enformer Sonnet weights](https://github.com/google-deepmind/deepmind-research/blob/f5de0ede8430809180254ee957abf36ed62579ef/enformer/enformer-training.ipynb) for initialization. The [pre-training check](scripts/model_construct/inspect_pretrained_enformer.py) compares the restored model with TensorFlow Hub and checks gradients on a real training window. Fine-tuning updates the max-pooling trunk and a newly initialized 240-track duck head together.
+
 ```bash
-python train-multiGPUs.py
+(
+  set -e
+  mkdir -p checkpoints/enformer
+  for suffix in index data-00000-of-00001
+  do
+    file="enformer-fine-tuned-human-1.$suffix"
+    curl -fL "https://storage.googleapis.com/dm-enformer/models/enformer/sonnet_weights/$file" -o "checkpoints/enformer/$file"
+  done
+  (cd checkpoints/enformer && sha256sum -c ../../scripts/model_construct/official_enformer/WEIGHTS.sha256)
+  CUDA_VISIBLE_DEVICES="" python scripts/model_construct/inspect_pretrained_enformer.py
+  python scripts/model_construct/train_pretrained_finetune.py
+)
 ```
 
-**SLURM cluster:**
-```bash
-sbatch scripts/model_construct/DuckEnformer-train.slurm
-```
-(Edit the `PROJECT_ROOT` / `CONDA_ENV` / `CUDA_HOME` variables at the top of the script, or export them beforehand, to match your cluster.)
+All three training runs select checkpoints by validation Pearson correlation and save them under `checkpoints/duck_enformer/<run_id>/`. Use a new `--run_id` for a separate run. The SFT and CNN-only training commands require a GPU.
 
-Both entry points log training/validation loss, evaluation metrics (Pearson correlation), and save checkpoints under `checkpoints/duck_enformer/<run_id>/`.
+For general from-scratch training, `python train.py` and `python train-multiGPUs.py` use [duck.yaml](configs/duck.yaml) by default. The [SLURM launcher](scripts/model_construct/DuckEnformer-train.slurm) supports cluster-specific paths.
 
 ---
 
 ## 🔮 Inference
 
-Fig. 5 uses the following checkpoints. Each revision archive pairs its weights in `best/` with the corresponding `config.yaml` one directory above. The inference script reads this config to select the model architecture.
+Download the selected [Fig. 5 checkpoint from Zenodo](https://zenodo.org/records/25079027). Keep `config.yaml` one level above `best/` when extracting the ZIP. The inference script reads it to select the model architecture. The trained SFT checkpoint can be used directly for inference.
 
-| Model | Revision archive | Checkpoint |
+| Model | Zenodo archive | Checkpoint |
 |---|---|---|
-| DuckEnformer (trained from scratch) | [DuckEnformer_ckpt-37825.zip](https://doi.org/10.5281/zenodo.25079027) | `ckpt-37825` |
-| DuckEnformer SFT (pretrained, then fine-tuned) | [DuckEnformer-SFT_ckpt-40050.zip](https://doi.org/10.5281/zenodo.25079027) | `ckpt-40050` |
-| CNN-only (convolutional control) | [CNN-only_ckpt-15575.zip](https://doi.org/10.5281/zenodo.25079027) | `ckpt-15575` |
+| DuckEnformer (trained from scratch) | [DuckEnformer_ckpt-37825.zip](https://zenodo.org/records/25079027) | `ckpt-37825` |
+| DuckEnformer SFT (pretrained, then fine-tuned) | [DuckEnformer-SFT_ckpt-40050.zip](https://zenodo.org/records/25079027) | `ckpt-40050` |
+| CNN-only (convolutional control) | [CNN-only_ckpt-15575.zip](https://zenodo.org/records/25079027) | `ckpt-15575` |
 
 For the Fig. 5g example, extract the forward-strand window around chromosome 3, position 75,030,596 (1-based) from the duck ASM874695v1 reference. Make two FASTA files differing only at that C>T variant.
 
@@ -184,20 +208,17 @@ The optional BigWig utilities `bw_track_extract.py` and `eval_region_corrs.py` a
 
 ## 🔁 Reproducibility
 
-- Config-driven experiments (`configs/duck.yaml`); each run's config is hashed and logged, and a copy is saved next to the checkpoint.
-- Dataset construction, training, and evaluation are all parameterized by CLI arguments / YAML config rather than hardcoded paths.
-- Data preparation depends on the external `basenji_data.py` tool (see [Data preparation](#data-preparation)); any recent release of [calico/basenji](https://github.com/calico/basenji) is expected to produce equivalent TFRecords for this pipeline.
-- Note: training does not currently pin TensorFlow/NumPy random seeds, so re-running from scratch will not reproduce bit-identical weights (only statistically comparable results).
+Each training run saves a copy of its configuration alongside the checkpoints. SFT and CNN-only use the seeds recorded in their YAML files. The original from-scratch seed was not recorded. Use the published checkpoints to reproduce predictions from the fitted models.
 
 ---
 
 ## 📦 Data availability
 
-The original deposit contains the duck ATAC-seq and CUT&Tag BigWig tracks and the historical checkpoint `ckpt-4450`. To run that checkpoint, copy `configs/duck.yaml` to `config.yaml` alongside its extracted `best/` directory. The archive names above identify the Fig. 5 weights in the version history once deposited. Cite the DOI of the version you use. [Original deposit](https://doi.org/10.5281/zenodo.21231057) · [All versions](https://doi.org/10.5281/zenodo.21231056)
+[Zenodo record 25079027](https://zenodo.org/records/25079027) contains the duck ATAC-seq and CUT&Tag BigWig tracks across 24 tissues, three trained model archives and their checksum list. Cite DOI `10.5281/zenodo.25079027` for this version. The [fixed genomic partitions](data/splits/) are also available in this repository.
 
 ## 💻 Code availability
 
-This repository provides DuckEnformer training, inference for the three revision checkpoints, and scripts for data preparation and evaluation. See the [project license](LICENSE) and the [Basenji data preparation toolkit](https://github.com/calico/basenji).
+This repository provides training and inference for all three models, along with data preparation and evaluation scripts. The [upstream Enformer files](scripts/model_construct/official_enformer/) used for initialization retain their [Apache 2.0 license](scripts/model_construct/official_enformer/LICENSE).
 
 ---
 

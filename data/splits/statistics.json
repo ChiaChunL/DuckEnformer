@@ -1,0 +1,11 @@
+{
+    "num_targets": 240,
+    "seq_length": 196608,
+    "seq_1hot": true,
+    "pool_width": 128,
+    "crop_bp": 0,
+    "target_length": 1536,
+    "train_seqs": 8900,
+    "valid_seqs": 904,
+    "test_seqs": 896
+}

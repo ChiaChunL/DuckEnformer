@@ -14,11 +14,11 @@ import tensorflow as tf
 import sonnet as snt
 import yaml
 
-from models import enformer
-from datasets.dataset import get_dataset
-from engine.evaluate import evaluate_model
-from engine.trainer import Trainer
-from utils.logger_util import get_logger
+from src.models import enformer
+from src.datasets.dataset import get_dataset
+from src.engine.evaluate import evaluate_model
+from src.engine.trainer import Trainer
+from src.utils.logger_util import get_logger
 
 
 def setup_logging(script_name: str, proj_dir: Path):
@@ -61,9 +61,11 @@ def main(args):
     # =====================
     # Load config
     # =====================
-    config_path = args.Proj_dir / "configs" / "duck.yaml"
+    config_path = args.config or args.Proj_dir / "configs" / "duck.yaml"
     with open(config_path) as f:
         cfg = yaml.safe_load(f)
+    if cfg["model"].get("name", "enformer") != "enformer":
+        raise ValueError("Use the dedicated SFT or CNN-only training script for this model.")
 
     cfg_str = yaml.dump(cfg, sort_keys=False)
     cfg_hash = hashlib.md5(cfg_str.encode()).hexdigest()[:8]
@@ -82,14 +84,14 @@ def main(args):
     shuffle_buffer = int(cfg["data"].get("shuffle_buffer", 1024))
 
     train_ds = (
-        get_dataset(cfg["data"]["dataset_name"], "train")
+        get_dataset(cfg["data"]["dataset_name"], "train", dataset_root=cfg["data"]["dataset_root"])
         .shuffle(shuffle_buffer, reshuffle_each_iteration=True)
         .batch(batch_size, drop_remainder=True)
         .prefetch(tf.data.AUTOTUNE)
     )
 
     val_ds = (
-        get_dataset(cfg["data"]["dataset_name"], "valid")
+        get_dataset(cfg["data"]["dataset_name"], "valid", dataset_root=cfg["data"]["dataset_root"])
         .batch(batch_size)
         .prefetch(tf.data.AUTOTUNE)
     )
@@ -132,6 +134,7 @@ def main(args):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
+    parser.add_argument("--config", type=Path, help="Training YAML (default: configs/duck.yaml)")
     parser.add_argument(
         '--Proj_dir',
         type=Path,

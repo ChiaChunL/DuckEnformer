@@ -1,0 +1,8 @@
+{
+  "repository": "https://github.com/google-deepmind/deepmind-research",
+  "commit": "f5de0ede8430809180254ee957abf36ed62579ef",
+  "source_files": [
+    "enformer/enformer.py",
+    "enformer/attention_module.py"
+  ]
+}

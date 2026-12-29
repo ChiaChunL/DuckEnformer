@@ -1,0 +1,49 @@
+model:
+  name: pretrained_enformer_full_finetune
+  head: duck
+  channels: 1536
+  num_heads: 8
+  num_transformer_layers: 11
+  pooling_type: max
+
+pretrained:
+  hub_handle: https://tfhub.dev/deepmind/enformer/1
+  pooling_type: max
+  source: Official DeepMind Enformer Sonnet checkpoint
+  checkpoint_path: checkpoints/enformer/enformer-fine-tuned-human-1
+  source_commit: f5de0ede8430809180254ee957abf36ed62579ef
+  initialization: Pretrained trunk plus newly initialized 240-track duck head
+  fine_tune_mode: full_trunk_and_new_head
+  micro_batch_size: 1
+  gradient_accumulation_steps: 4
+  input_length: 196608
+  official_serving_input_length: 393216
+  input_rationale: The official trunk accepts the existing duck input directly and produces the same central 896-bin target geometry; no sequence padding or target-coordinate change is used.
+  availability_check_required: pretrained_availability.json
+
+train:
+  batch_size: 4
+  num_epochs: 20
+  warmup_steps: 8000
+  learning_rate: 3e-5
+  clip_norm: 0.2
+  save_every_steps: 1000
+  log_every_steps: 500
+  seed: 20261027
+
+data:
+  organism: duck
+  dataset_root: data/processed
+  dataset_name: duck_l197k_stride50-251225
+  shuffle_buffer: 1024
+  num_threads: 8
+
+eval:
+  valid_max_steps: null
+  test_max_steps: null
+
+comparison:
+  purpose: Test the value of pretrained Enformer initialization versus DuckEnformer trained from scratch
+  same_data_split_and_evaluation: true
+  checkpoint_selection: validation_mean_pearson
+  test_or_direction_filtered_tuning: false
